@@ -13,10 +13,14 @@ import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
 import net.minecraft.world.InteractionResult;
+import org.lwjgl.glfw.GLFW;
 
 public class NexoraClient implements ClientModInitializer {
     /** Меню открывается в конце тика: чат-экран после команды закрывается сам. */
     public static volatile boolean openMenu;
+    /** Right Shift закрыл меню и ещё зажат: не открывать его снова в том же нажатии. */
+    public static volatile boolean suppressReopen;
+    private static boolean rshiftDown;
 
     @Override
     public void onInitializeClient() {
@@ -27,6 +31,14 @@ public class NexoraClient implements ClientModInitializer {
         ClientTickEvents.START_CLIENT_TICK.register(mc -> ModuleManager.tick(mc, true));
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             ModuleManager.tick(mc, false);
+            boolean down = GLFW.glfwGetKey(mc.getWindow().handle(), GLFW.GLFW_KEY_RIGHT_SHIFT) == GLFW.GLFW_PRESS;
+            if (!down) {
+                suppressReopen = false;
+            }
+            if (down && !rshiftDown && !suppressReopen && mc.screen == null && mc.player != null) {
+                openMenu = true;
+            }
+            rshiftDown = down;
             if (openMenu) {
                 openMenu = false;
                 mc.setScreen(new NexoraScreen());

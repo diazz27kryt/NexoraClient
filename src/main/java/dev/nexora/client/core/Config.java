@@ -22,6 +22,11 @@ public final class Config {
 
     public static final Set<String> allowedServers = new LinkedHashSet<>();
 
+    /** Настройки интерфейса (вкладка «Настройки» в меню). */
+    public static final Setting UI_OPACITY = Setting.num("opacity", "Прозрачность", 85, 40, 100, 5);
+    public static final Setting UI_ACCENT = Setting.num("accent", "Акцент", 0, 0, 2, 1);
+    public static final Setting UI_ANIM = Setting.bool("anim", "Анимации", true);
+
     static {
         allowedServers.add("localhost");
         allowedServers.add("127.0.0.1");
@@ -48,6 +53,14 @@ public final class Config {
                 allowedServers.clear();
                 for (JsonElement e : root.getAsJsonArray("allowedServers")) {
                     allowedServers.add(e.getAsString().toLowerCase(Locale.ROOT).trim());
+                }
+            }
+            if (root.has("ui") && root.get("ui").isJsonObject()) {
+                JsonObject ui = root.getAsJsonObject("ui");
+                for (Setting st : new Setting[] {UI_OPACITY, UI_ACCENT, UI_ANIM}) {
+                    if (ui.has(st.key)) {
+                        st.set(ui.get(st.key).getAsDouble());
+                    }
                 }
             }
             if (root.has("modules") && root.get("modules").isJsonObject()) {
@@ -85,6 +98,11 @@ public final class Config {
             mods.add(m.name, o);
         }
         root.add("modules", mods);
+        JsonObject ui = new JsonObject();
+        for (Setting st : new Setting[] {UI_OPACITY, UI_ACCENT, UI_ANIM}) {
+            ui.addProperty(st.key, st.asDouble());
+        }
+        root.add("ui", ui);
         try {
             Path p = path();
             Files.createDirectories(p.getParent());

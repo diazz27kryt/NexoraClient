@@ -6,6 +6,7 @@
   "description": "Демонстрационный клиент для рубрики. Работает только в одиночной игре и на серверах из allowedServers.",
   "authors": ["NEXORA"],
   "license": "All-Rights-Reserved",
+  "icon": "assets/nexora/icon.png",
   "environment": "client",
   "entrypoints": {
     "client": ["dev.nexora.client.NexoraClient"]
