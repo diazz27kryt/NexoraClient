@@ -21,6 +21,7 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.FontDescription;
 import net.minecraft.resources.Identifier;
 
 import java.util.ArrayList;
@@ -82,7 +83,13 @@ public class NexoraScreen extends Screen {
     private final List<Hit> hits = new ArrayList<>();
     private final List<SliderHit> sliders = new ArrayList<>();
     private final Map<Object, Animation> anims = new HashMap<>();
-    private final Animation open = new Animation(280, Easing.EASE_OUT_CUBIC, 0);
+    /** Прогресс появления 0..1 (по реальному времени) и флаг закрытия. */
+    private float t;
+    private boolean closing;
+    private long lastNanos;
+    private final Map<String, Component> textCache = new HashMap<>();
+    private static final FontDescription F_REG = new FontDescription.Resource(Compat.id("ui"));
+    private static final FontDescription F_BOLD = new FontDescription.Resource(Compat.id("ui_bold"));
     private Page page = Page.HOME;
     private SliderHit activeSlider;
     private String search = "";
@@ -103,7 +110,6 @@ public class NexoraScreen extends Screen {
 
     @Override
     protected void init() {
-        open.animateTo(1);
         profiles = Config.listProfiles();
     }
 
@@ -112,10 +118,50 @@ public class NexoraScreen extends Screen {
         return false;
     }
 
+    /** Закрытие плавное: сначала проигрывается анимация, потом экран реально закрывается. */
     @Override
     public void onClose() {
+        if (closing) {
+            return;
+        }
         Config.save();
-        super.onClose();
+        if (!Config.UI_ANIM.asBool()) {
+            super.onClose();
+            return;
+        }
+        closing = true;
+        searchFocused = false;
+        listening = null;
+        activeSlider = null;
+    }
+
+    // ---------- текст (шрифт Inter) ----------
+
+    private Component comp(String s, boolean bold) {
+        if (textCache.size() > 600) {
+            textCache.clear();
+        }
+        return textCache.computeIfAbsent((bold ? "b" : "r") + s,
+                kk -> Component.literal(s).withStyle(st -> st.withFont(bold ? F_BOLD : F_REG)));
+    }
+
+    private void txt(GuiGraphics g, String s, int x, int y, int color) {
+        // Minecraft рисует текст с alpha < 4 полностью непрозрачным: такие кадры пропускаем
+        if ((color >>> 24) < 6) {
+            return;
+        }
+        g.drawString(font, comp(s, false), x, y, color, false);
+    }
+
+    private void txtB(GuiGraphics g, String s, int x, int y, int color) {
+        if ((color >>> 24) < 6) {
+            return;
+        }
+        g.drawString(font, comp(s, true), x, y, color, false);
+    }
+
+    private int tw(String s) {
+        return font.width(comp(s, false));
     }
 
     // ---------- анимации ----------
@@ -146,33 +192,60 @@ public class NexoraScreen extends Screen {
         this.mouseY = my;
         hits.clear();
         sliders.clear();
-        k = Config.UI_ANIM.asBool() ? open.getFloat() : 1f;
 
-        g.fill(0, 0, width, height, Glass.alpha(0xFF04121E, 0.55f * k));
+        // прогресс анимации по реальному времени: открытие 320 мс, закрытие 200 мс
+        long now = System.nanoTime();
+        float dt = lastNanos == 0 ? 0f : Math.min(0.05f, (now - lastNanos) / 1.0e9f);
+        lastNanos = now;
+        if (Config.UI_ANIM.asBool()) {
+            t = Math.max(0f, Math.min(1f, t + (closing ? -dt / 0.20f : dt / 0.32f)));
+        } else {
+            t = 1f;
+        }
+        if (closing && t <= 0f) {
+            super.onClose();
+            return;
+        }
+        float e = t * t * (3f - 2f * t);      // smoothstep
+        k = e;
+
+        // затемнение фона с градиентом
+        g.fillGradient(0, 0, width, height, Glass.alpha(0xFF020B14, 0.62f * k), Glass.alpha(0xFF06202E, 0.50f * k));
 
         int pw = Math.min(width - 16, 640);
         int ph = Math.min(height - 16, 380);
         int px = (width - pw) / 2;
-        int py = (height - ph) / 2 + Math.round((1f - k) * 14f);
+        int py = (height - ph) / 2;
         int acc = accent();
 
-        Glass.glow(g, px, py, pw, ph, 16, acc & 0xFFFFFF, 7, k);
-        Glass.panel(g, px, py, pw, ph, 16, opacity(), 0f, k);
+        // окно слегка увеличивается и всплывает
+        float scale = 0.94f + 0.06f * e;
+        float cx = width / 2f;
+        float cy = height / 2f + (1f - e) * 10f;
+        g.pose().pushMatrix();
+        g.pose().translate(cx, cy);
+        g.pose().scale(scale, scale);
+        g.pose().translate(-width / 2f, -height / 2f);
+
+        // тень и свечение
+        Glass.glow(g, px, py + 3, pw, ph, 18, 0x000000, 9, k * 0.9f);
+        Glass.glow(g, px, py, pw, ph, 18, acc & 0xFFFFFF, 6, k * 0.8f);
+        Glass.panel(g, px, py, pw, ph, 18, opacity(), 0f, k);
 
         // сайдбар
         int sw = Math.min(138, pw / 4 + 28);
         int sx = px + 8;
         int sy = py + 8;
         int sh = ph - 16;
-        Glass.fill(g, sx, sy, sw, sh, 12, Glass.alpha(0xFF123C54, 0.45f * opacity() * k));
-        Glass.stroke(g, sx, sy, sw, sh, 12, Glass.alpha(0x40FFFFFF, k));
+        Glass.fillV(g, sx, sy, sw, sh, 14, Glass.alpha(0xFF1A5470, 0.50f * opacity() * k), Glass.alpha(0xFF0B2A3D, 0.55f * opacity() * k));
+        Glass.stroke(g, sx, sy, sw, sh, 14, Glass.alpha(0x38FFFFFF, k));
 
         int logo = Math.min(sw - 16, Math.max(48, ph / 3));
         int lx = sx + (sw - logo) / 2;
         int ly = sy + 6;
-        Glass.glow(g, lx, ly, logo, logo, 8, acc & 0xFFFFFF, 5, k * 0.9f);
+        Glass.glow(g, lx, ly, logo, logo, 9, acc & 0xFFFFFF, 6, k * 0.9f);
         g.blit(RenderPipelines.GUI_TEXTURED, LOGO, lx, ly, 0f, 0f, logo, logo, 256, 256, 256, 256);
-        Glass.stroke(g, lx, ly, logo, logo, 8, Glass.alpha(0x88FFFFFF, k));
+        Glass.stroke(g, lx, ly, logo, logo, 9, Glass.alpha(0x88FFFFFF, k));
 
         int iy = ly + logo + 8;
         int count = Page.values().length;
@@ -182,12 +255,16 @@ public class NexoraScreen extends Screen {
             float sel = anim("page:" + p, on ? 1 : 0);
             boolean hover = mx >= sx + 6 && mx < sx + sw - 6 && my >= iy && my < iy + itemH;
             float hv = anim("pagehover:" + p, hover ? 1 : 0);
-            int fill = Glass.lerp(Glass.alpha(0x30FFFFFF, hv), Glass.alpha(acc, 0.55f), sel);
-            Glass.fill(g, sx + 6, iy, sw - 12, itemH, 9, Glass.alpha(fill, k));
+            Glass.fill(g, sx + 6, iy, sw - 12, itemH, 10, Glass.alpha(0x30FFFFFF, hv * (1f - sel) * k));
             if (sel > 0.02f) {
-                Glass.stroke(g, sx + 6, iy, sw - 12, itemH, 9, Glass.alpha(0xCCFFFFFF, sel * k));
+                Glass.fillV(g, sx + 6, iy, sw - 12, itemH, 10,
+                        Glass.alpha(Glass.lerp(acc, 0xFFFFFFFF, 0.25f), 0.70f * sel * k),
+                        Glass.alpha(acc, 0.45f * sel * k));
+                Glass.stroke(g, sx + 6, iy, sw - 12, itemH, 10, Glass.alpha(0xAAFFFFFF, sel * k));
+                Glass.fill(g, sx + 9, iy + 4, 2, itemH - 8, 1, Glass.alpha(0xFFFFFFFF, sel * k));
             }
-            g.drawString(font, p.title, sx + 16 + Math.round(sel * 3), iy + (itemH - 8) / 2, Glass.alpha(TEXT, k), false);
+            int tc = Glass.lerp(Glass.alpha(0xFFCFE9F2, k), Glass.alpha(TEXT, k), Math.max(sel, hv));
+            txt(g, p.title, sx + 17 + Math.round(sel * 3), iy + (itemH - 8) / 2, tc);
             final Page target = p;
             hits.add(new Hit(sx + 6, iy, sw - 12, itemH, false, () -> {
                 page = target;
@@ -199,20 +276,23 @@ public class NexoraScreen extends Screen {
         // заголовок
         int mxl = sx + sw + 12;
         int mw = px + pw - 12 - mxl;
-        g.drawString(font, search.isEmpty() ? page.title : "Поиск", mxl, py + 14, Glass.alpha(TEXT, k), false);
+        txtB(g, search.isEmpty() ? page.title : "Поиск", mxl, py + 14, Glass.alpha(TEXT, k));
         int sbW = Math.min(130, mw - 70);
         int sbX = mxl + mw - sbW;
         int sbY = py + 9;
-        Glass.fill(g, sbX, sbY, sbW, 16, 8, Glass.alpha(0x55000000, k));
-        Glass.stroke(g, sbX, sbY, sbW, 16, 8, Glass.alpha(searchFocused ? acc : 0x66FFFFFF, k));
+        float sf = anim("searchFocus", searchFocused ? 1 : 0);
+        Glass.fill(g, sbX, sbY, sbW, 16, 8, Glass.alpha(0x66000000, k));
+        Glass.stroke(g, sbX, sbY, sbW, 16, 8, Glass.alpha(Glass.lerp(0x66FFFFFF, acc, sf), k));
         String shown = search.isEmpty() && !searchFocused ? "Поиск модулей..." : fit(search + (searchFocused ? "_" : ""), sbW - 12);
-        g.drawString(font, shown, sbX + 7, sbY + 4, Glass.alpha(search.isEmpty() && !searchFocused ? SUB : TEXT, k), false);
+        txt(g, shown, sbX + 7, sbY + 4, Glass.alpha(search.isEmpty() && !searchFocused ? SUB : TEXT, k));
         hits.add(new Hit(sbX, sbY, sbW, 16, false, () -> searchFocused = true));
 
         contentTop = py + 32;
         contentBottom = py + ph - 10;
         List<Card> cards = buildCards();
         layout(g, cards, mxl, mw);
+
+        g.pose().popMatrix();
     }
 
     private void layout(GuiGraphics g, List<Card> cards, int cx, int cw) {
@@ -294,7 +374,7 @@ public class NexoraScreen extends Screen {
     private static final int ROW = 22;
 
     private int title(GuiGraphics g, String text, int x, int y) {
-        g.drawString(font, text, x + 12, y + 9, Glass.alpha(accent(), k), false);
+        txtB(g, text, x + 12, y + 9, Glass.alpha(accent(), k));
         return y + HEAD;
     }
 
@@ -311,16 +391,22 @@ public class NexoraScreen extends Screen {
     }
 
     private void moduleRow(GuiGraphics g, Module m, int x, int y, int w) {
-        g.drawString(font, m.name, x + 12, y + 7, Glass.alpha(TEXT, k), false);
+        txt(g, m.name, x + 12, y + 7, Glass.alpha(TEXT, k));
         drawSwitch(g, x + w - 12 - 32, y + 3, anim(m, m.isEnabled() ? 1 : 0));
         hits.add(new Hit(x + 4, y, w - 8, ROW, true, m::toggle));
     }
 
     private Card moduleCard(Module m) {
         int head = 34;
-        return new Card("mod:" + m.name, head + (m.settings.size() + 1) * ROW + 8, (g, x, y, w) -> {
-            g.drawString(font, m.name, x + 12, y + 8, Glass.alpha(TEXT, k), false);
-            g.drawString(font, fit(m.description, w - 70), x + 12, y + 20, Glass.alpha(SUB, k), false);
+        int cardH = head + (m.settings.size() + 1) * ROW + 8;
+        return new Card("mod:" + m.name, cardH, (g, x, y, w) -> {
+            float onF = anim(m, m.isEnabled() ? 1 : 0);
+            if (onF > 0.02f) {
+                Glass.fillV(g, x, y, w, cardH, 12, Glass.alpha(accent(), 0.16f * onF * k), Glass.alpha(accent(), 0.03f * onF * k));
+                Glass.fill(g, x + 1, y + 8, 2, 22, 1, Glass.alpha(accent(), onF * k));
+            }
+            txtB(g, m.name, x + 12, y + 8, Glass.alpha(TEXT, k));
+            txt(g, fit(m.description, w - 70), x + 12, y + 20, Glass.alpha(SUB, k));
             drawSwitch(g, x + w - 12 - 32, y + 9, anim(m, m.isEnabled() ? 1 : 0));
             hits.add(new Hit(x + 4, y, w - 8, head, true, m::toggle));
             int ry = y + head;
@@ -328,13 +414,13 @@ public class NexoraScreen extends Screen {
                 settingRow(g, s, x, ry, w);
                 ry += ROW;
             }
-            g.drawString(font, "Бинд", x + 12, ry + 7, Glass.alpha(TEXT, k), false);
+            txt(g, "Бинд", x + 12, ry + 7, Glass.alpha(TEXT, k));
             String kn = listening == m ? "нажмите клавишу..." : KeyNames.of(m.key);
-            int bw = font.width(kn) + 14;
+            int bw = tw(kn) + 14;
             int bx = x + w - 12 - bw;
             Glass.fill(g, bx, ry + 3, bw, 16, 8, Glass.alpha(listening == m ? accent() : 0x55FFFFFF, listening == m ? 0.6f * k : k));
             Glass.stroke(g, bx, ry + 3, bw, 16, 8, Glass.alpha(0x99FFFFFF, k));
-            g.drawString(font, kn, bx + 7, ry + 7, Glass.alpha(TEXT, k), false);
+            txt(g, kn, bx + 7, ry + 7, Glass.alpha(TEXT, k));
             hits.add(new Hit(bx, ry, bw, ROW, true, () -> listening = (listening == m ? null : m)));
         });
     }
@@ -345,18 +431,18 @@ public class NexoraScreen extends Screen {
             int ry = title(g, "Конфиги", x, y);
             for (int i = 0; i < n; i++) {
                 String name = profiles.get(i);
-                g.drawString(font, fit(name, w - 130), x + 12, ry + 7, Glass.alpha(TEXT, k), false);
+                txt(g, fit(name, w - 130), x + 12, ry + 7, Glass.alpha(TEXT, k));
                 int bx = x + w - 12 - 56;
                 Glass.fill(g, bx, ry + 3, 56, 16, 8, Glass.alpha(accent(), 0.55f * k));
-                g.drawString(font, "Загрузить", bx + 6, ry + 7, Glass.alpha(TEXT, k), false);
+                txt(g, "Загрузить", bx + 6, ry + 7, Glass.alpha(TEXT, k));
                 int sx2 = bx - 8 - 40;
                 Glass.fill(g, sx2, ry + 3, 40, 16, 8, Glass.alpha(0x55FFFFFF, k));
-                g.drawString(font, "Сохр.", sx2 + 7, ry + 7, Glass.alpha(TEXT, k), false);
+                txt(g, "Сохр.", sx2 + 7, ry + 7, Glass.alpha(TEXT, k));
                 hits.add(new Hit(bx, ry, 56, ROW, true, () -> Config.loadProfile(name)));
                 hits.add(new Hit(sx2, ry, 40, ROW, true, () -> Config.saveProfile(name)));
                 ry += ROW;
             }
-            g.drawString(font, "+ Создать конфиг", x + 12, ry + 7, Glass.alpha(accent(), k), false);
+            txt(g, "+ Создать конфиг", x + 12, ry + 7, Glass.alpha(accent(), k));
             hits.add(new Hit(x + 4, ry, w - 8, ROW, true, () -> {
                 int idx = 1;
                 while (profiles.contains("config" + idx)) {
@@ -369,7 +455,7 @@ public class NexoraScreen extends Screen {
     }
 
     private void settingRow(GuiGraphics g, Setting s, int x, int y, int w) {
-        g.drawString(font, s.label, x + 12, y + 7, Glass.alpha(TEXT, k), false);
+        txt(g, s.label, x + 12, y + 7, Glass.alpha(TEXT, k));
         if (s.toggle) {
             drawSwitch(g, x + w - 12 - 32, y + 3, anim(s, s.asBool() ? 1 : 0));
             hits.add(new Hit(x + 4, y, w - 8, ROW, true, () -> s.step(1)));
@@ -384,20 +470,26 @@ public class NexoraScreen extends Screen {
         double t = (s.asDouble() - s.min) / Math.max(1e-9, s.max - s.min);
         float shown = anim(s, t);
         int ty = y + 9;
-        Glass.fill(g, tx, ty, trackW, 4, 2, Glass.alpha(0x66FFFFFF, k));
+        Glass.fill(g, tx, ty, trackW, 4, 2, Glass.alpha(0x55FFFFFF, k));
         int fw = Math.max(4, Math.round(trackW * shown));
-        Glass.fill(g, tx, ty, fw, 4, 2, Glass.alpha(accent(), k));
+        Glass.fillV(g, tx, ty, fw, 4, 2, Glass.alpha(Glass.lerp(accent(), 0xFFFFFFFF, 0.35f), k), Glass.alpha(accent(), k));
+        Glass.glow(g, tx + fw - 4, ty - 3, 10, 10, 5, accent() & 0xFFFFFF, 4, k * 0.8f);
+        Glass.fill(g, tx + fw - 4, ty - 2, 10, 10, 5, Glass.alpha(0x40000000, k));
         Glass.fill(g, tx + fw - 4, ty - 3, 10, 10, 5, Glass.alpha(0xFFFFFFFF, k));
         String v = s.display();
-        g.drawString(font, v, tx - 8 - font.width(v), y + 7, Glass.alpha(SUB, k), false);
+        txt(g, v, tx - 8 - tw(v), y + 7, Glass.alpha(SUB, k));
         sliders.add(new SliderHit(tx - 6, y, trackW + 12, ROW, s, tx, trackW));
     }
 
     private void drawSwitch(GuiGraphics g, int x, int y, float on) {
-        int track = Glass.lerp(Glass.alpha(0x66FFFFFF, k), Glass.alpha(accent(), 0.95f * k), on);
+        if (on > 0.05f) {
+            Glass.glow(g, x, y, 32, 16, 8, accent() & 0xFFFFFF, 4, on * k);
+        }
+        int track = Glass.lerp(Glass.alpha(0x55FFFFFF, k), Glass.alpha(accent(), 0.95f * k), on);
         Glass.fill(g, x, y, 32, 16, 8, track);
         Glass.stroke(g, x, y, 32, 16, 8, Glass.alpha(0x99FFFFFF, k));
         int kx = x + 2 + Math.round(on * 16);
+        Glass.fill(g, kx, y + 3, 12, 12, 6, Glass.alpha(0x40000000, k));      // тень кружка
         Glass.fill(g, kx, y + 2, 12, 12, 6, Glass.alpha(0xFFFFFFFF, k));
     }
 
@@ -423,8 +515,8 @@ public class NexoraScreen extends Screen {
     }
 
     private void infoRow(GuiGraphics g, String label, String value, int x, int y, int w) {
-        g.drawString(font, label, x + 12, y + 7, Glass.alpha(SUB, k), false);
-        g.drawString(font, value, x + w - 12 - font.width(value), y + 7, Glass.alpha(TEXT, k), false);
+        txt(g, label, x + 12, y + 7, Glass.alpha(SUB, k));
+        txt(g, value, x + w - 12 - tw(value), y + 7, Glass.alpha(TEXT, k));
     }
 
     private Card quickCard() {
@@ -434,7 +526,7 @@ public class NexoraScreen extends Screen {
             settingRow(g, Config.UI_ANIM, x, ry + ROW, w);
             // акцент: три цветных кружка
             int ay = ry + 2 * ROW;
-            g.drawString(font, "Цвет", x + 12, ay + 7, Glass.alpha(TEXT, k), false);
+            txt(g, "Цвет", x + 12, ay + 7, Glass.alpha(TEXT, k));
             int cur = (int) Math.round(Config.UI_ACCENT.asDouble());
             for (int i = 0; i < ACCENTS.length; i++) {
                 int cx = x + w - 12 - 16 - (ACCENTS.length - 1 - i) * 22;
@@ -445,7 +537,7 @@ public class NexoraScreen extends Screen {
                 hits.add(new Hit(cx - 3, ay, 20, ROW, true, () -> Config.UI_ACCENT.set(idx)));
             }
             String name = ACCENT_NAMES[Math.max(0, Math.min(ACCENT_NAMES.length - 1, cur))];
-            g.drawString(font, name, x + w - 12 - 3 * 22 - font.width(name) - 4, ay + 7, Glass.alpha(SUB, k), false);
+            txt(g, name, x + w - 12 - 3 * 22 - tw(name) - 4, ay + 7, Glass.alpha(SUB, k));
         });
     }
 
@@ -454,9 +546,9 @@ public class NexoraScreen extends Screen {
             int ry = title(g, "Защита по серверам", x, y);
             boolean ok = ServerGuard.allowed(Minecraft.getInstance());
             infoRow(g, "Модули", ok ? "доступны" : "выключены", x, ry, w);
-            g.drawString(font, "Только одиночная игра и allowedServers", x + 12, ry + ROW + 7, Glass.alpha(SUB, k), false);
+            txt(g, "Только одиночная игра и allowedServers", x + 12, ry + ROW + 7, Glass.alpha(SUB, k));
             String list = fit("config/nexora.json: " + String.join(", ", Config.allowedServers), w - 24);
-            g.drawString(font, list, x + 12, ry + 2 * ROW + 7, Glass.alpha(SUB, k), false);
+            txt(g, list, x + 12, ry + 2 * ROW + 7, Glass.alpha(SUB, k));
         });
     }
 
@@ -469,11 +561,11 @@ public class NexoraScreen extends Screen {
     }
 
     private String fit(String text, int maxW) {
-        if (font.width(text) <= maxW) {
+        if (tw(text) <= maxW) {
             return text;
         }
         String t = text;
-        while (t.length() > 1 && font.width(t + "...") > maxW) {
+        while (t.length() > 1 && tw(t + "...") > maxW) {
             t = t.substring(0, t.length() - 1);
         }
         return t + "...";
@@ -490,6 +582,9 @@ public class NexoraScreen extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (closing || t < 0.9f) {
+            return true; // пока идёт анимация, клики не обрабатываем
+        }
         double mx = event.x();
         double my = event.y();
         searchFocused = false;
