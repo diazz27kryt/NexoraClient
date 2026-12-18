@@ -67,10 +67,21 @@ final class Glass {
         return (a << 24) | (r << 16) | (gg << 8) | b;
     }
 
-    /** Liquid Glass: полупрозрачная голубая панель, блик сверху, светлая граница. */
+    /** Заливка скруглённого прямоугольника с вертикальным градиентом. */
+    static void fillV(GuiGraphics g, int x, int y, int w, int h, int r, int top, int bottom) {
+        r = Math.max(0, Math.min(r, Math.min(w, h) / 2));
+        for (int i = 0; i < h; i++) {
+            int in = inset(r, i, h);
+            int c = lerp(top, bottom, h <= 1 ? 0f : (float) i / (h - 1));
+            g.fill(x + in, y + i, x + w - in, y + i + 1, c);
+        }
+    }
+
+    /** Liquid Glass: градиентная стеклянная панель, мягкий блик сверху, светлая граница. */
     static void panel(GuiGraphics g, int x, int y, int w, int h, int r, float opacity, float hover, float k) {
-        fill(g, x, y, w, h, r, alpha(0xFF0B2A3D, 0.78f * opacity * k));
-        fill(g, x + 2, y + 2, w - 4, Math.max(2, h / 3), Math.max(0, r - 2), alpha(0xFFFFFFFF, 0.10f * k));
-        stroke(g, x, y, w, h, r, alpha(lerp(0x55FFFFFF, 0xAAFFFFFF, hover), k));
+        fillV(g, x, y, w, h, r, alpha(0xFF14455F, 0.80f * opacity * k), alpha(0xFF071D2C, 0.88f * opacity * k));
+        int gh = Math.max(4, h / 3);
+        fillV(g, x + 2, y + 2, w - 4, gh, Math.max(0, r - 2), alpha(0xFFFFFFFF, 0.14f * k), alpha(0xFFFFFFFF, 0.0f));
+        stroke(g, x, y, w, h, r, alpha(lerp(0x4DFFFFFF, 0xB3FFFFFF, hover), k));
     }
 }
