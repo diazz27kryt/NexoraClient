@@ -1,6 +1,13 @@
 package dev.nexora.client.core;
 
 import dev.nexora.client.module.AimAssist;
+import dev.nexora.client.module.BowAimbot;
+import dev.nexora.client.module.FastBow;
+import dev.nexora.client.module.AutoCrystal;
+import dev.nexora.client.module.Surround;
+import dev.nexora.client.module.AutoPot;
+import dev.nexora.client.module.Hitboxes;
+import dev.nexora.client.module.AutoBlock;
 import dev.nexora.client.module.AutoArmor;
 import dev.nexora.client.module.AutoEat;
 import dev.nexora.client.module.AutoFish;
@@ -56,6 +63,13 @@ public final class ModuleManager {
         ALL.add(new AutoTool());
         ALL.add(new AutoClicker());
         ALL.add(new TriggerBot());
+        ALL.add(new BowAimbot());
+        ALL.add(new FastBow());
+        ALL.add(new AutoCrystal());
+        ALL.add(new Surround());
+        ALL.add(new AutoPot());
+        ALL.add(new Hitboxes());
+        ALL.add(new AutoBlock());
         ALL.add(new Fly());
         ALL.add(new Speed());
         ALL.add(new NoFall());
