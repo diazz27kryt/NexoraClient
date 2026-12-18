@@ -70,6 +70,9 @@ public final class Config {
                         continue;
                     }
                     JsonObject o = mods.getAsJsonObject(m.name);
+                    if (o.has("bind")) {
+                        m.key = o.get("bind").getAsInt();
+                    }
                     for (Setting s : m.settings) {
                         if (o.has(s.key)) {
                             s.set(o.get(s.key).getAsDouble());
@@ -92,6 +95,7 @@ public final class Config {
         JsonObject mods = new JsonObject();
         for (Module m : ModuleManager.ALL) {
             JsonObject o = new JsonObject();
+            o.addProperty("bind", m.key);
             for (Setting s : m.settings) {
                 o.addProperty(s.key, s.asDouble());
             }
@@ -111,6 +115,85 @@ public final class Config {
             }
         } catch (Exception ex) {
             System.err.println("[NEXORA] не удалось сохранить nexora.json: " + ex);
+        }
+    }
+
+    // ---------- именованные конфиги: config/nexora/profiles/<имя>.json ----------
+
+    private static Path profilesDir() {
+        return FabricLoader.getInstance().getConfigDir().resolve("nexora").resolve("profiles");
+    }
+
+    public static java.util.List<String> listProfiles() {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        try {
+            Path dir = profilesDir();
+            if (Files.isDirectory(dir)) {
+                try (var st = Files.list(dir)) {
+                    st.filter(f -> f.getFileName().toString().endsWith(".json")).sorted().forEach(f -> {
+                        String n = f.getFileName().toString();
+                        out.add(n.substring(0, n.length() - 5));
+                    });
+                }
+            }
+        } catch (Exception ex) {
+            System.err.println("[NEXORA] не удалось прочитать список конфигов: " + ex);
+        }
+        return out;
+    }
+
+    /** Сохраняет включённые модули, бинды и значения настроек. */
+    public static void saveProfile(String name) {
+        JsonObject root = new JsonObject();
+        for (Module m : ModuleManager.ALL) {
+            JsonObject o = new JsonObject();
+            o.addProperty("enabled", m.isEnabled());
+            o.addProperty("bind", m.key);
+            for (Setting s : m.settings) {
+                o.addProperty(s.key, s.asDouble());
+            }
+            root.add(m.name, o);
+        }
+        try {
+            Path dir = profilesDir();
+            Files.createDirectories(dir);
+            try (Writer w = Files.newBufferedWriter(dir.resolve(name + ".json"), StandardCharsets.UTF_8)) {
+                GSON.toJson(root, w);
+            }
+        } catch (Exception ex) {
+            System.err.println("[NEXORA] не удалось сохранить конфиг: " + ex);
+        }
+    }
+
+    public static void loadProfile(String name) {
+        Path p = profilesDir().resolve(name + ".json");
+        if (!Files.exists(p)) {
+            return;
+        }
+        try (Reader r = Files.newBufferedReader(p, StandardCharsets.UTF_8)) {
+            JsonObject root = GSON.fromJson(r, JsonObject.class);
+            if (root == null) {
+                return;
+            }
+            for (Module m : ModuleManager.ALL) {
+                if (!root.has(m.name) || !root.get(m.name).isJsonObject()) {
+                    continue;
+                }
+                JsonObject o = root.getAsJsonObject(m.name);
+                if (o.has("bind")) {
+                    m.key = o.get("bind").getAsInt();
+                }
+                for (Setting s : m.settings) {
+                    if (o.has(s.key)) {
+                        s.set(o.get(s.key).getAsDouble());
+                    }
+                }
+                if (o.has("enabled")) {
+                    m.setEnabled(o.get("enabled").getAsBoolean());
+                }
+            }
+        } catch (Exception ex) {
+            System.err.println("[NEXORA] не удалось загрузить конфиг: " + ex);
         }
     }
 }

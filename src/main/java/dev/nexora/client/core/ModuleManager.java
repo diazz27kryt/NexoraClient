@@ -1,6 +1,20 @@
 package dev.nexora.client.core;
 
 import dev.nexora.client.module.AimAssist;
+import dev.nexora.client.module.AutoArmor;
+import dev.nexora.client.module.AutoEat;
+import dev.nexora.client.module.AutoFish;
+import dev.nexora.client.module.Chams;
+import dev.nexora.client.module.ChestStealer;
+import dev.nexora.client.module.FreeCam;
+import dev.nexora.client.module.Fullbright;
+import dev.nexora.client.module.Hud;
+import dev.nexora.client.module.Nametags;
+import dev.nexora.client.module.Nuker;
+import dev.nexora.client.module.Scaffold;
+import dev.nexora.client.module.Tracers;
+import dev.nexora.client.module.XRay;
+import dev.nexora.client.module.Zoom;
 import dev.nexora.client.module.Esp;
 import dev.nexora.client.module.Fly;
 import dev.nexora.client.module.KillAura;
@@ -24,6 +38,41 @@ public final class ModuleManager {
         ALL.add(new Speed());
         ALL.add(new NoFall());
         ALL.add(new Esp());
+        registerPlayerWorldVisualHud();
+    }
+
+    /** Игрок, мир, визуал и интерфейс (отдельный блок, чтобы не пересекаться с боем и движением). */
+    private static void registerPlayerWorldVisualHud() {
+        ALL.add(new AutoEat());
+        ALL.add(new AutoFish());
+        ALL.add(new AutoArmor());
+        ALL.add(new ChestStealer());
+        ALL.add(new Scaffold());
+        ALL.add(new Nuker());
+        ALL.add(new Fullbright());
+        ALL.add(new Zoom());
+        ALL.add(new FreeCam());
+        ALL.add(new Tracers());
+        ALL.add(new Nametags());
+        ALL.add(new XRay());
+        ALL.add(new Chams());
+        ALL.add(new Hud());
+    }
+
+    /** Переключение модулей по биндам (в мире, без открытого экрана). */
+    public static void tickBinds(Minecraft mc) {
+        boolean can = mc.screen == null && mc.player != null;
+        long handle = mc.getWindow().handle();
+        for (Module m : ALL) {
+            if (m.key < 0) {
+                continue;
+            }
+            boolean down = org.lwjgl.glfw.GLFW.glfwGetKey(handle, m.key) == org.lwjgl.glfw.GLFW.GLFW_PRESS;
+            if (can && down && !m.keyWasDown) {
+                m.toggle();
+            }
+            m.keyWasDown = down;
+        }
     }
 
     @SuppressWarnings("unchecked")

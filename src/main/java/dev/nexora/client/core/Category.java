@@ -3,7 +3,10 @@ package dev.nexora.client.core;
 public enum Category {
     COMBAT("Бой"),
     MOVEMENT("Движение"),
-    VISUAL("Визуал");
+    PLAYER("Игрок"),
+    WORLD("Мир"),
+    VISUAL("Визуал"),
+    HUD("Интерфейс");
 
     public final String title;
 

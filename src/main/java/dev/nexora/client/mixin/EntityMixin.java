@@ -1,5 +1,6 @@
 package dev.nexora.client.mixin;
 
+import dev.nexora.client.module.Chams;
 import dev.nexora.client.module.Esp;
 import net.minecraft.world.entity.Entity;
 import org.spongepowered.asm.mixin.Mixin;
@@ -12,15 +13,19 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class EntityMixin {
     @Inject(method = "isCurrentlyGlowing", at = @At("HEAD"), cancellable = true)
     private void nexora$glow(CallbackInfoReturnable<Boolean> cir) {
-        if (Esp.shouldGlow((Entity) (Object) this)) {
+        Entity self = (Entity) (Object) this;
+        if (Esp.shouldGlow(self) || Chams.shouldGlow(self)) {
             cir.setReturnValue(true);
         }
     }
 
     @Inject(method = "getTeamColor", at = @At("HEAD"), cancellable = true)
     private void nexora$color(CallbackInfoReturnable<Integer> cir) {
-        if (Esp.shouldGlow((Entity) (Object) this)) {
+        Entity self = (Entity) (Object) this;
+        if (Esp.shouldGlow(self)) {
             cir.setReturnValue(Esp.COLOR_RGB);
+        } else if (Chams.shouldGlow(self)) {
+            cir.setReturnValue(Chams.color(self));
         }
     }
 }

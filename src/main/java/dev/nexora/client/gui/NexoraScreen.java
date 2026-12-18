@@ -11,10 +11,12 @@ import dev.nexora.client.core.ServerGuard;
 import dev.nexora.client.core.Setting;
 import dev.nexora.client.util.Animation;
 import dev.nexora.client.util.Easing;
+import dev.nexora.client.util.KeyNames;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.renderer.RenderPipelines;
@@ -43,7 +45,10 @@ public class NexoraScreen extends Screen {
         HOME("Главная", null),
         COMBAT("Бой", Category.COMBAT),
         MOVEMENT("Движение", Category.MOVEMENT),
+        PLAYER("Игрок", Category.PLAYER),
+        WORLD("Мир", Category.WORLD),
         VISUAL("Визуал", Category.VISUAL),
+        HUD("Интерфейс", Category.HUD),
         SETTINGS("Настройки", null);
 
         final String title;
@@ -80,6 +85,10 @@ public class NexoraScreen extends Screen {
     private final Animation open = new Animation(280, Easing.EASE_OUT_CUBIC, 0);
     private Page page = Page.HOME;
     private SliderHit activeSlider;
+    private String search = "";
+    private boolean searchFocused;
+    private Module listening;
+    private List<String> profiles = new ArrayList<>();
     private int scroll;
     private int contentTop;
     private int contentBottom;
@@ -95,6 +104,7 @@ public class NexoraScreen extends Screen {
     @Override
     protected void init() {
         open.animateTo(1);
+        profiles = Config.listProfiles();
     }
 
     @Override
@@ -165,7 +175,8 @@ public class NexoraScreen extends Screen {
         Glass.stroke(g, lx, ly, logo, logo, 8, Glass.alpha(0x88FFFFFF, k));
 
         int iy = ly + logo + 8;
-        int itemH = 22;
+        int count = Page.values().length;
+        int itemH = Math.max(14, Math.min(22, (sy + sh - iy - 6) / count - 2));
         for (Page p : Page.values()) {
             boolean on = p == page;
             float sel = anim("page:" + p, on ? 1 : 0);
@@ -176,21 +187,27 @@ public class NexoraScreen extends Screen {
             if (sel > 0.02f) {
                 Glass.stroke(g, sx + 6, iy, sw - 12, itemH, 9, Glass.alpha(0xCCFFFFFF, sel * k));
             }
-            g.drawString(font, p.title, sx + 16 + Math.round(sel * 3), iy + 7, Glass.alpha(TEXT, k), false);
+            g.drawString(font, p.title, sx + 16 + Math.round(sel * 3), iy + (itemH - 8) / 2, Glass.alpha(TEXT, k), false);
             final Page target = p;
             hits.add(new Hit(sx + 6, iy, sw - 12, itemH, false, () -> {
                 page = target;
                 scroll = 0;
             }));
-            iy += itemH + 3;
+            iy += itemH + 2;
         }
 
         // заголовок
         int mxl = sx + sw + 12;
         int mw = px + pw - 12 - mxl;
-        g.drawString(font, page.title, mxl, py + 14, Glass.alpha(TEXT, k), false);
-        String hint = "Right Shift: закрыть";
-        g.drawString(font, hint, mxl + mw - font.width(hint), py + 14, Glass.alpha(SUB, k), false);
+        g.drawString(font, search.isEmpty() ? page.title : "Поиск", mxl, py + 14, Glass.alpha(TEXT, k), false);
+        int sbW = Math.min(130, mw - 70);
+        int sbX = mxl + mw - sbW;
+        int sbY = py + 9;
+        Glass.fill(g, sbX, sbY, sbW, 16, 8, Glass.alpha(0x55000000, k));
+        Glass.stroke(g, sbX, sbY, sbW, 16, 8, Glass.alpha(searchFocused ? acc : 0x66FFFFFF, k));
+        String shown = search.isEmpty() && !searchFocused ? "Поиск модулей..." : fit(search + (searchFocused ? "_" : ""), sbW - 12);
+        g.drawString(font, shown, sbX + 7, sbY + 4, Glass.alpha(search.isEmpty() && !searchFocused ? SUB : TEXT, k), false);
+        hits.add(new Hit(sbX, sbY, sbW, 16, false, () -> searchFocused = true));
 
         contentTop = py + 32;
         contentBottom = py + ph - 10;
@@ -239,6 +256,16 @@ public class NexoraScreen extends Screen {
 
     private List<Card> buildCards() {
         List<Card> cards = new ArrayList<>();
+        if (!search.isEmpty()) {
+            String q = search.toLowerCase(java.util.Locale.ROOT);
+            for (Module m : ModuleManager.ALL) {
+                if (m.name.toLowerCase(java.util.Locale.ROOT).contains(q)
+                        || m.description.toLowerCase(java.util.Locale.ROOT).contains(q)) {
+                    cards.add(moduleCard(m));
+                }
+            }
+            return cards;
+        }
         switch (page) {
             case HOME -> {
                 cards.add(popularCard());
@@ -248,6 +275,7 @@ public class NexoraScreen extends Screen {
             }
             case SETTINGS -> {
                 cards.add(quickCard());
+                cards.add(configsCard());
                 cards.add(securityCard());
                 cards.add(keysCard());
             }
@@ -271,10 +299,11 @@ public class NexoraScreen extends Screen {
     }
 
     private Card popularCard() {
-        int n = ModuleManager.ALL.size();
+        List<Module> pop = new ArrayList<>(ModuleManager.ALL.subList(0, Math.min(6, ModuleManager.ALL.size())));
+        int n = pop.size();
         return new Card("popular", HEAD + n * ROW + 8, (g, x, y, w) -> {
             int ry = title(g, "Популярные функции", x, y);
-            for (Module m : ModuleManager.ALL) {
+            for (Module m : pop) {
                 moduleRow(g, m, x, ry, w);
                 ry += ROW;
             }
@@ -289,7 +318,7 @@ public class NexoraScreen extends Screen {
 
     private Card moduleCard(Module m) {
         int head = 34;
-        return new Card("mod:" + m.name, head + m.settings.size() * ROW + 8, (g, x, y, w) -> {
+        return new Card("mod:" + m.name, head + (m.settings.size() + 1) * ROW + 8, (g, x, y, w) -> {
             g.drawString(font, m.name, x + 12, y + 8, Glass.alpha(TEXT, k), false);
             g.drawString(font, fit(m.description, w - 70), x + 12, y + 20, Glass.alpha(SUB, k), false);
             drawSwitch(g, x + w - 12 - 32, y + 9, anim(m, m.isEnabled() ? 1 : 0));
@@ -299,6 +328,43 @@ public class NexoraScreen extends Screen {
                 settingRow(g, s, x, ry, w);
                 ry += ROW;
             }
+            g.drawString(font, "Бинд", x + 12, ry + 7, Glass.alpha(TEXT, k), false);
+            String kn = listening == m ? "нажмите клавишу..." : KeyNames.of(m.key);
+            int bw = font.width(kn) + 14;
+            int bx = x + w - 12 - bw;
+            Glass.fill(g, bx, ry + 3, bw, 16, 8, Glass.alpha(listening == m ? accent() : 0x55FFFFFF, listening == m ? 0.6f * k : k));
+            Glass.stroke(g, bx, ry + 3, bw, 16, 8, Glass.alpha(0x99FFFFFF, k));
+            g.drawString(font, kn, bx + 7, ry + 7, Glass.alpha(TEXT, k), false);
+            hits.add(new Hit(bx, ry, bw, ROW, true, () -> listening = (listening == m ? null : m)));
+        });
+    }
+
+    private Card configsCard() {
+        int n = Math.min(profiles.size(), 6);
+        return new Card("configs", HEAD + (n + 1) * ROW + 8, (g, x, y, w) -> {
+            int ry = title(g, "Конфиги", x, y);
+            for (int i = 0; i < n; i++) {
+                String name = profiles.get(i);
+                g.drawString(font, fit(name, w - 130), x + 12, ry + 7, Glass.alpha(TEXT, k), false);
+                int bx = x + w - 12 - 56;
+                Glass.fill(g, bx, ry + 3, 56, 16, 8, Glass.alpha(accent(), 0.55f * k));
+                g.drawString(font, "Загрузить", bx + 6, ry + 7, Glass.alpha(TEXT, k), false);
+                int sx2 = bx - 8 - 40;
+                Glass.fill(g, sx2, ry + 3, 40, 16, 8, Glass.alpha(0x55FFFFFF, k));
+                g.drawString(font, "Сохр.", sx2 + 7, ry + 7, Glass.alpha(TEXT, k), false);
+                hits.add(new Hit(bx, ry, 56, ROW, true, () -> Config.loadProfile(name)));
+                hits.add(new Hit(sx2, ry, 40, ROW, true, () -> Config.saveProfile(name)));
+                ry += ROW;
+            }
+            g.drawString(font, "+ Создать конфиг", x + 12, ry + 7, Glass.alpha(accent(), k), false);
+            hits.add(new Hit(x + 4, ry, w - 8, ROW, true, () -> {
+                int idx = 1;
+                while (profiles.contains("config" + idx)) {
+                    idx++;
+                }
+                Config.saveProfile("config" + idx);
+                profiles = Config.listProfiles();
+            }));
         });
     }
 
@@ -426,6 +492,8 @@ public class NexoraScreen extends Screen {
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         double mx = event.x();
         double my = event.y();
+        searchFocused = false;
+        listening = null;
         if (my >= contentTop && my <= contentBottom) {
             for (int i = sliders.size() - 1; i >= 0; i--) {
                 SliderHit h = sliders.get(i);
@@ -479,7 +547,39 @@ public class NexoraScreen extends Screen {
     }
 
     @Override
+    public boolean charTyped(CharacterEvent event) {
+        if (searchFocused && search.length() < 24) {
+            int cp = event.codepoint();
+            if (cp >= 32 && cp != 127) {
+                search += new String(Character.toChars(cp));
+                scroll = 0;
+            }
+            return true;
+        }
+        return super.charTyped(event);
+    }
+
+    @Override
     public boolean keyPressed(KeyEvent event) {
+        int key = event.key();
+        if (listening != null) {
+            if (key == InputConstants.KEY_ESCAPE) {
+                listening.key = -1;
+            } else if (key != InputConstants.KEY_RSHIFT) {
+                listening.key = key;
+            }
+            listening = null;
+            return true;
+        }
+        if (searchFocused) {
+            if (key == InputConstants.KEY_BACKSPACE && !search.isEmpty()) {
+                search = search.substring(0, search.length() - 1);
+                scroll = 0;
+            } else if (key == InputConstants.KEY_ESCAPE || key == InputConstants.KEY_RETURN) {
+                searchFocused = false;
+            }
+            return true;
+        }
         if (event.key() == InputConstants.KEY_RSHIFT) {
             NexoraClient.suppressReopen = true;
             onClose();
